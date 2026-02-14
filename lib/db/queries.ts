@@ -1,4 +1,4 @@
-import { sql, and, gte, eq, lte, not, isNull } from 'drizzle-orm';
+import { sql, and, gte, eq, lte, not, isNull, inArray } from 'drizzle-orm';
 import { db } from './drizzle';
 import { books, authors, bookToAuthor } from './schema';
 import { SearchParams } from '@/lib/url-state';
@@ -24,7 +24,9 @@ const yearFilter = (yr?: string) => {
 const ratingFilter = (rtg?: string) => {
   if (rtg) {
     const minRating = Number(rtg);
-    return sql`${books.average_rating} >= ${minRating}`;
+    if (Number.isFinite(minRating)) {
+      return sql`${books.average_rating} >= ${minRating}`;
+    }
   }
   return undefined;
 };
@@ -38,16 +40,19 @@ const languageFilter = (lng?: string) => {
 
 const pageFilter = (pgs?: string) => {
   if (pgs) {
-    const maxPages = Math.min(1000, Number(pgs));
-    return lte(books.num_pages, maxPages);
+    const parsedPages = Number(pgs);
+    if (Number.isFinite(parsedPages)) {
+      const maxPages = Math.min(1000, parsedPages);
+      return lte(books.num_pages, maxPages);
+    }
   }
   return lte(books.num_pages, 1000);
 };
 
 const searchFilter = (q?: string) => {
-  if (q) {
-    const tsQuery = q.trim().split(/\s+/).join(' & ');
-    return sql`${books.title_tsv} @@ to_tsquery('english', ${tsQuery})`;
+  const searchText = q?.trim().toLowerCase();
+  if (searchText) {
+    return sql`${books.title_tsv} @@ websearch_to_tsquery('english', ${searchText})`;
   }
   return undefined;
 };
@@ -61,11 +66,13 @@ const imageFilter = () => {
 
 const isbnFilter = (isbn?: string) => {
   if (isbn) {
-    const isbnArray = isbn.split(',').map((id) => id.trim());
-    return sql`books.isbn IN (${sql.join(
-      isbnArray.map((id) => sql`${id}`),
-      sql`, `
-    )})`;
+    const isbnArray = isbn
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+    if (isbnArray.length > 0) {
+      return inArray(books.isbn, isbnArray);
+    }
   }
   return undefined;
 };
